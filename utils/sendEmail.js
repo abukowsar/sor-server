@@ -6,7 +6,8 @@ const getTransporter = () => {
   if (!transporter) {
     transporter = nodemailer.createTransport({
       service: "gmail",
-      auth: { user: process.env.MAIL_USER, pass: process.env.MAIL_PASS },
+      // Google shows App Passwords with spaces; SMTP needs them without
+      auth: { user: process.env.MAIL_USER, pass: String(process.env.MAIL_PASS).replace(/\s+/g, "") },
     });
   }
   return transporter;
