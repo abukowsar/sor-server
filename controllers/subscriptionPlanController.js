@@ -19,6 +19,8 @@ const SP_ENDPOINT = process.env.SP_ENDPOINT || "https://sandbox.shurjopayment.co
 const SP_USERNAME = process.env.SP_USERNAME;
 const SP_PASSWORD = process.env.SP_PASSWORD;
 const SP_PREFIX = process.env.SP_PREFIX;
+// Public website that payment results redirect back to
+const CLIENT_URL = (process.env.CLIENT_URL || "https://sor.gov.bd").replace(/\/+$/, "");
 const SP_RETURN_URL = process.env.SP_RETURN_URL || `${process.env.SERVER_URL || process.env.API_URL || 'http://localhost:7000'}/api/plan/success-payment`;
 
 console.log("=".repeat(60));
@@ -28,6 +30,7 @@ console.log(`👤 [SHURJOPAY] Username: ${SP_USERNAME ? '***' + SP_USERNAME.slic
 console.log(`🔑 [SHURJOPAY] Password: ${SP_PASSWORD ? '***' : 'NOT SET'}`);
 console.log(`🏷️ [SHURJOPAY] Prefix: ${SP_PREFIX || 'NOT SET'}`);
 console.log(`↩️ [SHURJOPAY] Return URL: ${SP_RETURN_URL}`);
+console.log(`🌐 [SHURJOPAY] Client URL: ${CLIENT_URL}`);
 console.log("=".repeat(60));
 
 // Function to configure ShurjoPay
@@ -260,7 +263,7 @@ export const createShurjoPayment = async (req, res) => {
       prefix: process.env.SP_PREFIX,
       token: '', // Will be set by ShurjoPay
       return_url: process.env.SP_RETURN_URL || `${process.env.SERVER_URL}/api/plan/success-payment`,
-      cancel_url: process.env.SP_CANCEL_URL || `${process.env.CLIENT_URL}/payment/cancel`,
+      cancel_url: process.env.SP_CANCEL_URL || `${CLIENT_URL}/payment/failed?reason=cancelled`,
       store_id: '', // Will be set by ShurjoPay
       amount: plan.price,
       order_id: order_id,
@@ -448,7 +451,7 @@ export const createShurjoPayment = async (req, res) => {
     
     if (!sp_order_id) {
       console.error(`❌ [PAYMENT SUCCESS] Missing order ID in request`);
-      return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=missing_order_id`);
+      return res.redirect(`${CLIENT_URL}/payment/failed?reason=missing_order_id`);
     }
 
     console.log(`🔄 [PAYMENT SUCCESS] Verifying payment with ShurjoPay for order: ${sp_order_id}`);
@@ -530,13 +533,13 @@ export const createShurjoPayment = async (req, res) => {
                 );
 
                 console.log(`✅ [PAYMENT SUCCESS] Payment processed successfully with order_id: ${sp_order_id}`);
-                return res.redirect(`${process.env.CLIENT_URL}/payment/success?transactionId=${sp_order_id}`);
+                return res.redirect(`${CLIENT_URL}/payment/success?transactionId=${sp_order_id}`);
               }
             }
             
             // If we can't process, redirect to pending status
             console.warn(`⚠️ [PAYMENT SUCCESS] Could not process payment, redirecting to pending status`);
-            return res.redirect(`${process.env.CLIENT_URL}/payment/success?order_id=${sp_order_id}&status=pending`);
+            return res.redirect(`${CLIENT_URL}/payment/success?order_id=${sp_order_id}&status=pending`);
           }
 
           console.log(`📥 [PAYMENT SUCCESS] ShurjoPay verification response:`, {
@@ -550,7 +553,7 @@ export const createShurjoPayment = async (req, res) => {
           // Check if payment was successful
           if (paymentData.sp_code !== '1000' && paymentData.sp_code !== 1000) {
             console.error(`❌ [PAYMENT SUCCESS] Payment not successful - SP Code: ${paymentData.sp_code}, Message: ${paymentData.sp_message || paymentData.sp_massage}`);
-            return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=payment_failed&code=${paymentData.sp_code || 'unknown'}`);
+            return res.redirect(`${CLIENT_URL}/payment/failed?reason=payment_failed&code=${paymentData.sp_code || 'unknown'}`);
           }
 
           console.log(`✅ [PAYMENT SUCCESS] Payment verified successfully`);
@@ -565,7 +568,7 @@ export const createShurjoPayment = async (req, res) => {
 
           if (!paymentSession) {
             console.error(`❌ [PAYMENT SUCCESS] Payment session not found for order: ${customerOrderId}`);
-            return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=session_not_found`);
+            return res.redirect(`${CLIENT_URL}/payment/failed?reason=session_not_found`);
           }
           console.log(`✅ [PAYMENT SUCCESS] Payment session found - Session ID: ${paymentSession._id}`);
 
@@ -579,7 +582,7 @@ export const createShurjoPayment = async (req, res) => {
 
           if (existingTransaction) {
             console.log(`⚠️ [PAYMENT SUCCESS] Transaction already processed - redirecting to success page`);
-            return res.redirect(`${process.env.CLIENT_URL}/payment/success?transactionId=${transactionId}`);
+            return res.redirect(`${CLIENT_URL}/payment/success?transactionId=${transactionId}`);
           }
 
           const userId = paymentSession.userId;
@@ -589,7 +592,7 @@ export const createShurjoPayment = async (req, res) => {
           const plan = await SubscriptionPlan.findById(planId);
           if (!plan) {
             console.error(`❌ [PAYMENT SUCCESS] Plan not found: ${planId}`);
-            return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=plan_not_found`);
+            return res.redirect(`${CLIENT_URL}/payment/failed?reason=plan_not_found`);
           }
           console.log(`✅ [PAYMENT SUCCESS] Plan found: ${plan.name}`);
 
@@ -656,14 +659,14 @@ export const createShurjoPayment = async (req, res) => {
           console.log(`✅ [PAYMENT SUCCESS] Payment processing completed successfully`);
           console.log("=".repeat(60));
           
-          return res.redirect(`${process.env.CLIENT_URL}/payment/success?transactionId=${transactionId}`);
+          return res.redirect(`${CLIENT_URL}/payment/success?transactionId=${transactionId}`);
 
         } catch (error) {
           console.error("=".repeat(60));
           console.error(`❌ [PAYMENT SUCCESS] Transaction processing error:`, error.message);
           console.error(`❌ [PAYMENT SUCCESS] Stack trace:`, error.stack);
           console.error("=".repeat(60));
-          return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=transaction_save_error`);
+          return res.redirect(`${CLIENT_URL}/payment/failed?reason=transaction_save_error`);
         }
       },
       (error) => {
@@ -673,7 +676,7 @@ export const createShurjoPayment = async (req, res) => {
         console.error("=".repeat(60));
         
         sp.log(error.message, "error");
-        return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=verification_failed`);
+        return res.redirect(`${CLIENT_URL}/payment/failed?reason=verification_failed`);
       }
     );
 
@@ -682,7 +685,7 @@ export const createShurjoPayment = async (req, res) => {
     console.error(`❌ [PAYMENT SUCCESS] Payment Success Handler Error:`, error.message);
     console.error(`❌ [PAYMENT SUCCESS] Stack trace:`, error.stack);
     console.error("=".repeat(60));
-    return res.redirect(`${process.env.CLIENT_URL}/payment/failed?reason=server_error`);
+    return res.redirect(`${CLIENT_URL}/payment/failed?reason=server_error`);
   }
 };
 
