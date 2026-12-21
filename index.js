@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import connectDB from "./config/mongodb.js";
+import ensureAdmin from "./utils/ensureAdmin.js";
 import bookRouter from "./routes/bookRoutes.js";
 import userRouter from "./routes/userRouter.js";
 import planRouter from "./routes/subscriptionPlanRoutes.js";
@@ -25,7 +26,7 @@ app.use(express.json());
 
 
 // seedUsers() 
-connectDB()  
+connectDB().then(ensureAdmin);
 
 
 app.use("/api/user" , userRouter)

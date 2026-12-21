@@ -8,7 +8,6 @@ const courseSchema = new mongoose.Schema(
     tutor: String,
     outlinePdf: {
       type: String,
-      required: true,
     },
 
     plan: { type: String, enum: ["free", "basic", "standard", "premium"] }, // Plan-based access

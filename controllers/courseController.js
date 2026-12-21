@@ -1,3 +1,4 @@
+import { accessiblePlans } from "../utils/planAccess.js";
 import { Chapter } from "../models/Book/chapterModel.js";
 import { Course } from "../models/Course/courseModel.js";
 import { Module } from "../models/Course/moduleModel.js";
@@ -66,7 +67,7 @@ export const getAllCourse = async (req, res) => {
     // Get books based on subscription period and plan
     const course = await Course.find({
       $and: [
-        { plan: user?.subscription?.plan },
+        { plan: { $in: accessiblePlans(user?.subscription?.plan) } },
         {
           createdAt: {
 
@@ -126,16 +127,8 @@ export const getCourseById = async (req, res) => {
 
     const userPlan = user?.subscription?.plan || "free";
 
-    // Set which plans can access which courses
-    const planAccess = {
-      free: ["free"],
-      basic: ["basic"],
-      standard: ["basic", "standard"],
-      premium: ["basic", "standard", "premium"],
-    };
-
     // If user does NOT have access based on plan
-    if (!planAccess[userPlan]?.includes(course.plan)) {
+    if (!accessiblePlans(userPlan).includes(course.plan)) {
       return res.status(403).json({
         success: false,
         message: "You don't have access to this course",

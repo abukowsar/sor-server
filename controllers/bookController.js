@@ -1,9 +1,12 @@
+import { accessiblePlans } from "../utils/planAccess.js";
 import { Book } from "../models/Book/bookModel.js";
 import { Chapter } from "../models/Book/chapterModel.js";
 import { Quiz } from "../models/quiz/QuizModel.js";
 import { QuizSubmission } from "../models/quiz/quizsubmissoin.js";
 import { User } from "../models/User/userModel.js";
 import { BookProgress } from "../models/Book/bookProgressModel.js";
+import { CourseProgress } from "../models/Course/CourseProgressModel.js";
+import { Course } from "../models/Course/courseModel.js";
 
 // Create a new book (Admin only)
 export const createBook = async (req, res) => {
@@ -62,7 +65,7 @@ export const getAllBooks = async (req, res) => {
     // Get books based on subscription period and plan
     const books = await Book.find({
       $and: [
-        { plan: user?.subscription?.plan },
+        { plan: { $in: accessiblePlans(user?.subscription?.plan) } },
         {
           createdAt: {
 
@@ -121,14 +124,8 @@ export const getBookById = async (req, res) => {
 
     // For regular users, check plan access
     const userPlan = user.subscription.plan || "free";
-    const planAccess = {
-      free: ["free"],
-      basic: ["basic"],
-      standard: ["basic", "standard"],
-      premium: ["basic", "standard", "premium"],
-    };
 
-    if (!planAccess[userPlan].includes(book.plan)) {
+    if (!accessiblePlans(userPlan).includes(book.plan)) {
       return res.status(403).json({
         success: false,
         message: "You don't have access to this book"
@@ -708,5 +705,28 @@ export const markChapterComplete = async (req, res) => {
       message: "Failed to mark chapter as complete",
       error: error.message
     });
+  }
+};
+// Progress for every course the user has started, with completion percentage
+export const getAllCourseProgress = async (req, res) => {
+  try {
+    const records = await CourseProgress.find({ userId: req.user._id }).lean();
+    const courses = await Course.find({ _id: { $in: records.map((r) => r.courseId) } }).select("modules").lean();
+    const moduleCount = Object.fromEntries(courses.map((c) => [String(c._id), c.modules?.length || 0]));
+
+    const data = records.map((r) => {
+      const total = moduleCount[String(r.courseId)] || 0;
+      return {
+        courseId: String(r.courseId),
+        completedModules: r.completedModules || [],
+        lastModuleId: r.lastModulesId || null,
+        percentage: total ? Math.round(((r.completedModules?.length || 0) / total) * 100) : 0,
+      };
+    });
+
+    return res.status(200).json({ success: true, message: "Course progress retrieved successfully", data });
+  } catch (error) {
+    console.error("Get all course progress error:", error);
+    return res.status(500).json({ success: false, message: "Failed to get course progress" });
   }
 };

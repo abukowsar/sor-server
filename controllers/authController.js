@@ -173,6 +173,38 @@ export const loginUser = async (req, res) => {
 
 
 
+// Admin-only sign in with email + password (used by the /admin/login page)
+export const adminLogin = async (req, res) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const password = String(req.body?.password || "");
+
+    if (!email || !password) {
+      return res.status(400).json({ message: "Email and password are required" });
+    }
+
+    const user = await User.findOne({ email, role: "admin" });
+    // Same message for unknown email and wrong password, so accounts can't be probed
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({ message: "Invalid admin email or password" });
+    }
+
+    const token = jwt.sign(
+      { id: user._id, phone: user.phone, role: user.role },
+      process.env.JWT_SECRET,
+      { expiresIn: "30d" }
+    );
+
+    const userObject = user.toObject();
+    delete userObject.password;
+
+    res.status(200).json({ message: "Login successful", user: userObject, token });
+  } catch (error) {
+    console.error("Admin login error:", error);
+    res.status(500).json({ message: "Server error during login" });
+  }
+};
+
 export const createAdmin = async (req, res) => {
   try {
     const { name, phone, password } = req.body;
