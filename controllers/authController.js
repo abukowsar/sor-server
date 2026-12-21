@@ -4,127 +4,141 @@ import { User } from "../models/User/userModel.js";
 import { OTP } from "../models/otpModel.js";
 import { TempUser } from "../models/tempUserModel.js";
 import { sendSMS } from "../utils/sendSmsService.js";
+import { sendOtpEmail } from "../utils/sendEmail.js";
 
-// Register a new user
+// A sign-up/login identifier is either a Bangladeshi mobile number or an email address.
+// OTP and TempUser keep it in their `phone` field (existing indexes), whichever kind it is.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const BD_PHONE_RE = /^(?:\+?88)?(01[3-9]\d{8})$/;
+
+export const parseContact = (raw) => {
+  const value = String(raw ?? "").trim();
+  if (!value) return null;
+  if (value.includes("@")) {
+    const email = value.toLowerCase();
+    return EMAIL_RE.test(email) ? { channel: "email", key: email, userQuery: { email } } : null;
+  }
+  const match = value.replace(/[\s-]/g, "").match(BD_PHONE_RE);
+  return match ? { channel: "sms", key: match[1], userQuery: { phone: Number(match[1]) } } : null;
+};
+
+const contactFrom = (body) => parseContact(body.contact ?? body.identifier ?? body.email ?? body.phone);
+
+const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
+
+const deliverOtp = async (contact, otp, purpose = "verify") => {
+  if (contact.channel === "email") return sendOtpEmail(contact.key, otp, purpose);
+  return sendSMS(contact.key, `Your verification code is: ${otp} -School of Robotics`);
+};
+
+const storeAndSendOtp = async (contact, purpose) => {
+  const otp = generateOtp();
+  await OTP.findOneAndUpdate(
+    { phone: contact.key },
+    { phone: contact.key, otp, createdAt: new Date() },
+    { upsert: true, new: true }
+  );
+  await deliverOtp(contact, otp, purpose);
+};
+
+// Register a new user (mobile number or email). The account is created only after the code is verified.
 export const registerUser = async (req, res) => {
   try {
-    const { name, phone, password } = req.body;
+    const { name, password } = req.body;
+    const contact = contactFrom(req.body);
 
-    // Validate input
-    if (!name || !phone || !password) {
-      return res.status(400).json({ message: "Please provide all required fields" });
+    if (!name || !password || !contact) {
+      return res.status(400).json({ message: "Please provide your name, password and a valid mobile number or email" });
     }
 
     if (password.length < 8) {
       return res.status(400).json({ message: "Password must be at least 8 characters long" });
     }
 
-    // Check if user already exists
-    const existingUser = await User.findOne({ phone });
-    if (existingUser) {
-      return res.status(400).json({ message: "User with this phone number already exists" });
+    if (await User.exists(contact.userQuery)) {
+      return res.status(400).json({
+        message: contact.channel === "email" ? "An account with this email already exists" : "User with this phone number already exists",
+      });
     }
 
-     // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    // Create verified user
-    const newUser = new User({
-      name,
-      phone,
-      password: hashedPassword,
-      role: "student",
-      isVerified: true
-    });
-
-    await newUser.save();
-
-    // Generate OTP
-    const otp = Math.floor(100000 + Math.random() * 900000);
-    const message = `Your verification code is: ${otp} -School of Robotics  `;
-
-    // Store OTP in separate collection
-    await OTP.findOneAndUpdate(
-      { phone },
-      { 
-        phone,
-        otp: otp.toString(),
-        createdAt: new Date()
-      },
-      { upsert: true, new: true }
-    );
-
-    // Store user data temporarily
+    // Keep the sign-up details (password already hashed) until the code is verified
     await TempUser.findOneAndUpdate(
-      { phone },
-      { name, phone, password },
+      { phone: contact.key },
+      { name, phone: contact.key, password: await bcrypt.hash(password, 10), createdAt: new Date() },
       { upsert: true, new: true }
     );
 
-    // Send OTP via SMS
-    await sendSMS(phone, message);
+    await storeAndSendOtp(contact, "verify");
 
     res.status(200).json({
       success: true,
-      message: "OTP sent successfully. Please verify to complete registration."
+      channel: contact.channel,
+      contact: contact.key,
+      message: contact.channel === "email" ? "Verification code sent to your email." : "OTP sent successfully. Please verify to complete registration.",
     });
-
   } catch (error) {
     console.error("Register error:", error);
-    res.status(500).json({ message: "Server error during registration" });
+    res.status(500).json({ message: error.message?.startsWith("Failed to send") ? error.message : "Server error during registration" });
+  }
+};
+
+// Send a new code for a pending registration
+export const resendOtp = async (req, res) => {
+  try {
+    const contact = contactFrom(req.body);
+    if (!contact) return res.status(400).json({ message: "A valid mobile number or email is required" });
+
+    if (!(await TempUser.exists({ phone: contact.key }))) {
+      return res.status(400).json({ message: "Registration session expired. Please register again." });
+    }
+
+    await storeAndSendOtp(contact, "verify");
+    res.status(200).json({ success: true, message: "A new code has been sent." });
+  } catch (error) {
+    console.error("Resend OTP error:", error);
+    res.status(500).json({ message: "Failed to resend the code" });
   }
 };
 
 export const verifyOtp = async (req, res) => {
   try {
-    const { phone, otp } = req.body;
+    const { otp } = req.body;
+    const contact = contactFrom(req.body);
 
-    // Validate input
-    if (!phone || !otp) {
-      return res.status(400).json({ message: "Phone number and OTP are required" });
+    if (!contact || !otp) {
+      return res.status(400).json({ message: "Mobile number or email and the code are required" });
     }
 
-    // Verify OTP
-    const otpData = await OTP.findOne({ phone });
+    const otpData = await OTP.findOne({ phone: contact.key });
     if (!otpData) {
       return res.status(400).json({ message: "OTP expired or not found" });
     }
-
-    if (otpData.otp !== otp.toString()) {
+    if (otpData.otp !== otp.toString().trim()) {
       return res.status(400).json({ message: "Invalid OTP" });
     }
 
-    // Get temporary user data
-    const tempUserData = await TempUser.findOne({ phone });
+    const tempUserData = await TempUser.findOne({ phone: contact.key });
     if (!tempUserData) {
       return res.status(400).json({ message: "Registration session expired. Please register again." });
     }
 
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(tempUserData.password, salt);
+    if (await User.exists(contact.userQuery)) {
+      await OTP.deleteOne({ phone: contact.key });
+      await TempUser.deleteOne({ phone: contact.key });
+      return res.status(400).json({ message: "This account is already registered. Please log in." });
+    }
 
-    // Create verified user
-    const newUser = new User({
+    await User.create({
       name: tempUserData.name,
-      phone: tempUserData.phone,
-      password: hashedPassword,
+      ...contact.userQuery,
+      password: tempUserData.password, // hashed at registration
       role: "student",
-      isVerified: true
     });
 
-    await newUser.save();
+    await OTP.deleteOne({ phone: contact.key });
+    await TempUser.deleteOne({ phone: contact.key });
 
-    // Cleanup OTP and temporary data
-    await OTP.deleteOne({ phone });
-    await TempUser.deleteOne({ phone });
-
-    res.status(201).json({
-      success: true,
-      message: "User registered successfully"
-    });
-
+    res.status(201).json({ success: true, message: "User registered successfully" });
   } catch (error) {
     console.error("OTP Verification error:", error);
     res.status(500).json({ message: "Server error during OTP verification" });
@@ -134,10 +148,14 @@ export const verifyOtp = async (req, res) => {
 // Login user
 export const loginUser = async (req, res) => {
   try {
-    const { phone, password } = req.body;
-    
-    // Check if user exists
-    const user = await User.findOne({ phone });
+    const { password } = req.body;
+    const contact = contactFrom(req.body);
+    if (!contact || !password) {
+      return res.status(400).json({ message: "Enter your mobile number or email and password" });
+    }
+
+    // Check if user exists (by mobile number or email)
+    const user = await User.findOne(contact.userQuery);
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -433,116 +451,64 @@ export const changePassword = async (req, res) => {
 
 export const forgotPassword = async (req, res) => {
   try {
-    const { phone } = req.body;
+    const contact = contactFrom(req.body);
 
-    if (!phone) {
-      return res.status(400).json({
-        success: false,
-        message: "Phone number is required"
-      });
+    if (!contact) {
+      return res.status(400).json({ success: false, message: "A valid mobile number or email is required" });
     }
 
-    // Check if user exists
-    const user = await User.findOne({ phone });
-    if (!user) {
+    if (!(await User.exists(contact.userQuery))) {
       return res.status(404).json({
         success: false,
-        message: "No user found with this phone number"
+        message: contact.channel === "email" ? "No user found with this email" : "No user found with this phone number",
       });
     }
 
-    // Generate OTP same as registration
-    const otp = Math.floor(100000 + Math.random() * 900000);
-    const message = `Your verification code is: ${otp} -School of Robotics`;
-
-    // Store OTP in OTP collection
-    await OTP.findOneAndUpdate(
-      { phone },
-      { 
-        phone,
-        otp: otp.toString(),
-        createdAt: new Date()
-      },
-      { upsert: true, new: true }
-    );
-
-    // Send OTP via SMS
-    await sendSMS(phone, message);
+    await storeAndSendOtp(contact, "reset");
 
     return res.status(200).json({
       success: true,
-      message: "OTP sent successfully for password reset"
+      channel: contact.channel,
+      message: contact.channel === "email" ? "Reset code sent to your email" : "OTP sent successfully for password reset",
     });
-
   } catch (error) {
     console.error("Forgot password error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to process forgot password request"
-    });
+    return res.status(500).json({ success: false, message: "Failed to process forgot password request" });
   }
 };
 
-
 export const resetPassword = async (req, res) => {
   try {
-    const { phone, otp, newPassword } = req.body;
+    const { otp, newPassword } = req.body;
+    const contact = contactFrom(req.body);
 
-    // Validate input
-    if (!phone || !otp || !newPassword) {
-      return res.status(400).json({
-        success: false,
-        message: "Phone, OTP and new password are required"
-      });
+    if (!contact || !otp || !newPassword) {
+      return res.status(400).json({ success: false, message: "Mobile number or email, code and new password are required" });
     }
 
-    // Verify OTP
-    const otpData = await OTP.findOne({ phone });
+    if (newPassword.length < 8) {
+      return res.status(400).json({ success: false, message: "Password must be at least 8 characters long" });
+    }
+
+    const otpData = await OTP.findOne({ phone: contact.key });
     if (!otpData) {
-      return res.status(400).json({
-        success: false,
-        message: "OTP expired or not found"
-      });
+      return res.status(400).json({ success: false, message: "OTP expired or not found" });
+    }
+    if (otpData.otp !== otp.toString().trim()) {
+      return res.status(400).json({ success: false, message: "Invalid OTP" });
     }
 
-    if (otpData.otp !== otp.toString()) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid OTP"
-      });
-    }
-
-    // Find user
-    const user = await User.findOne({ phone });
+    const user = await User.findOne(contact.userQuery);
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found"
-      });
+      return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    // Hash new password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(newPassword, salt);
+    await User.findByIdAndUpdate(user._id, { password: await bcrypt.hash(newPassword, 10) });
+    await OTP.deleteOne({ phone: contact.key });
 
-    // Update password
-    await User.findByIdAndUpdate(user._id, {
-      password: hashedPassword
-    });
-
-    // Cleanup OTP
-    await OTP.deleteOne({ phone });
-
-    return res.status(200).json({
-      success: true,
-      message: "Password reset successfully"
-    });
-
+    return res.status(200).json({ success: true, message: "Password reset successfully" });
   } catch (error) {
     console.error("Reset password error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to reset password"
-    });
+    return res.status(500).json({ success: false, message: "Failed to reset password" });
   }
 };

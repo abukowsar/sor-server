@@ -19,10 +19,11 @@ const userSchema = new mongoose.Schema(
       sparse: true,
       trim: true,
     },
+    // Users register with a mobile number, an email, or both
     phone: {
       type: Number,
       unique: true,
-      required: true,
+      sparse: true,
     },
     password: {
       type: String,
@@ -129,5 +130,12 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+userSchema.pre("validate", function (next) {
+  if (!this.phone && !this.email) {
+    this.invalidate("phone", "A mobile number or email is required");
+  }
+  next();
+});
 
 export const User = mongoose.model("User", userSchema);

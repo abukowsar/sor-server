@@ -1,8 +1,9 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import connectDB from "./config/mongodb.js";
+import connectDB, { dbStatus } from "./config/mongodb.js";
 import ensureAdmin from "./utils/ensureAdmin.js";
+import syncUserIndexes from "./utils/syncUserIndexes.js";
 import bookRouter from "./routes/bookRoutes.js";
 import userRouter from "./routes/userRouter.js";
 import planRouter from "./routes/subscriptionPlanRoutes.js";
@@ -26,7 +27,25 @@ app.use(express.json());
 
 
 // seedUsers() 
-connectDB().then(ensureAdmin);
+connectDB().then(async (ok) => {
+  if (!ok) return;
+  await syncUserIndexes();
+  await ensureAdmin();
+});
+
+// Deployment check: database state and which optional services are configured (no secret values)
+app.get("/api/health", (req, res) => {
+  res.status(dbStatus.state === "connected" ? 200 : 503).json({
+    db: dbStatus.state,
+    dbError: dbStatus.error,
+    config: {
+      MONGODB_URI: Boolean(process.env.MONGODB_URI),
+      JWT_SECRET: Boolean(process.env.JWT_SECRET),
+      ADMIN_USERNAME: Boolean(process.env.ADMIN_USERNAME),
+      MAIL_PASS: Boolean(process.env.MAIL_PASS),
+    },
+  });
+});
 
 
 app.use("/api/user" , userRouter)
