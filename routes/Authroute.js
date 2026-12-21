@@ -1,5 +1,5 @@
 import express from "express";
-import { adminLogin, changePassword, createAdmin, forgotPassword, getAllAdmins, loginUser, registerUser, removeAdmin, resendOtp, resetPassword, verifyOtp } from "../controllers/authController.js";
+import { adminLogin, changePassword, checkOtpCode, createAdmin, forgotPassword, getAllAdmins, loginUser, registerUser, removeAdmin, resendOtp, resetPassword, verifyOtp } from "../controllers/authController.js";
 import auth from "../middleware/authMiddleware.js";
 import { createRequire } from 'module';
 
@@ -15,6 +15,7 @@ authRouter.post("/login", loginUser);
 authRouter.post("/admin-login", adminLogin);
 authRouter.post("/verify-otp", verifyOtp)
 authRouter.post("/resend-otp", resendOtp);
+authRouter.post("/check-otp", checkOtpCode);
 
 authRouter.post("/create-admin", auth("admin"), createAdmin)
 

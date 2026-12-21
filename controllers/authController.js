@@ -31,27 +31,46 @@ const deliverOtp = async (contact, otp, purpose = "verify") => {
   return sendSMS(contact.key, `Your verification code is: ${otp} -School of Robotics`);
 };
 
+const MAX_OTP_ATTEMPTS = 5;
+
+// Checks a code without using it up. Wrong guesses are counted; after MAX_OTP_ATTEMPTS the code is discarded.
+const checkOtp = async (key, otp) => {
+  const otpData = await OTP.findOne({ phone: key });
+  if (!otpData) return { ok: false, message: "OTP expired or not found" };
+  if (otpData.otp !== String(otp ?? "").trim()) {
+    const attempts = (otpData.attempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await OTP.deleteOne({ _id: otpData._id });
+      return { ok: false, message: "Too many wrong attempts. Please request a new code." };
+    }
+    await OTP.updateOne({ _id: otpData._id }, { $set: { attempts } });
+    return { ok: false, message: `Invalid OTP (${MAX_OTP_ATTEMPTS - attempts} attempts left)` };
+  }
+  return { ok: true };
+};
+
 const storeAndSendOtp = async (contact, purpose) => {
   const otp = generateOtp();
   await OTP.findOneAndUpdate(
     { phone: contact.key },
-    { phone: contact.key, otp, createdAt: new Date() },
+    { phone: contact.key, otp, attempts: 0, createdAt: new Date() },
     { upsert: true, new: true }
   );
   await deliverOtp(contact, otp, purpose);
 };
 
 // Register a new user (mobile number or email). The account is created only after the code is verified.
+// The password may be sent now, or later with the code (code-first sign-up: send code -> check code -> set password).
 export const registerUser = async (req, res) => {
   try {
     const { name, password } = req.body;
     const contact = contactFrom(req.body);
 
-    if (!name || !password || !contact) {
-      return res.status(400).json({ message: "Please provide your name, password and a valid mobile number or email" });
+    if (!name || !contact) {
+      return res.status(400).json({ message: "Please provide your name and a valid mobile number or email" });
     }
 
-    if (password.length < 8) {
+    if (password && password.length < 8) {
       return res.status(400).json({ message: "Password must be at least 8 characters long" });
     }
 
@@ -64,7 +83,7 @@ export const registerUser = async (req, res) => {
     // Keep the sign-up details (password already hashed) until the code is verified
     await TempUser.findOneAndUpdate(
       { phone: contact.key },
-      { name, phone: contact.key, password: await bcrypt.hash(password, 10), createdAt: new Date() },
+      { name, phone: contact.key, password: password ? await bcrypt.hash(password, 10) : null, createdAt: new Date() },
       { upsert: true, new: true }
     );
 
@@ -100,26 +119,48 @@ export const resendOtp = async (req, res) => {
   }
 };
 
+// Check a code before asking for a password (sign-up step 2 and password reset). Does not use the code up.
+export const checkOtpCode = async (req, res) => {
+  try {
+    const contact = contactFrom(req.body);
+    if (!contact || !req.body.otp) {
+      return res.status(400).json({ message: "Mobile number or email and the code are required" });
+    }
+    const result = await checkOtp(contact.key, req.body.otp);
+    if (!result.ok) return res.status(400).json({ message: result.message });
+    res.status(200).json({ success: true, message: "Code verified" });
+  } catch (error) {
+    console.error("Check OTP error:", error);
+    res.status(500).json({ message: "Server error while checking the code" });
+  }
+};
+
 export const verifyOtp = async (req, res) => {
   try {
-    const { otp } = req.body;
+    const { otp, password } = req.body;
     const contact = contactFrom(req.body);
 
     if (!contact || !otp) {
       return res.status(400).json({ message: "Mobile number or email and the code are required" });
     }
 
-    const otpData = await OTP.findOne({ phone: contact.key });
-    if (!otpData) {
-      return res.status(400).json({ message: "OTP expired or not found" });
+    if (password && password.length < 8) {
+      return res.status(400).json({ message: "Password must be at least 8 characters long" });
     }
-    if (otpData.otp !== otp.toString().trim()) {
-      return res.status(400).json({ message: "Invalid OTP" });
+
+    const result = await checkOtp(contact.key, otp);
+    if (!result.ok) {
+      return res.status(400).json({ message: result.message });
     }
 
     const tempUserData = await TempUser.findOne({ phone: contact.key });
     if (!tempUserData) {
       return res.status(400).json({ message: "Registration session expired. Please register again." });
+    }
+
+    const hashedPassword = password ? await bcrypt.hash(password, 10) : tempUserData.password;
+    if (!hashedPassword) {
+      return res.status(400).json({ message: "Please set a password to finish creating your account" });
     }
 
     if (await User.exists(contact.userQuery)) {
@@ -131,7 +172,7 @@ export const verifyOtp = async (req, res) => {
     await User.create({
       name: tempUserData.name,
       ...contact.userQuery,
-      password: tempUserData.password, // hashed at registration
+      password: hashedPassword,
       role: "student",
     });
 
@@ -490,12 +531,9 @@ export const resetPassword = async (req, res) => {
       return res.status(400).json({ success: false, message: "Password must be at least 8 characters long" });
     }
 
-    const otpData = await OTP.findOne({ phone: contact.key });
-    if (!otpData) {
-      return res.status(400).json({ success: false, message: "OTP expired or not found" });
-    }
-    if (otpData.otp !== otp.toString().trim()) {
-      return res.status(400).json({ success: false, message: "Invalid OTP" });
+    const result = await checkOtp(contact.key, otp);
+    if (!result.ok) {
+      return res.status(400).json({ success: false, message: result.message });
     }
 
     const user = await User.findOne(contact.userQuery);

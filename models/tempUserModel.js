@@ -10,9 +10,9 @@ const tempUserSchema = new mongoose.Schema({
     required: true,
     unique: true,
   },
+  // Hashed. Empty until the user sets it after verifying the code (code-first sign-up)
   password: {
     type: String,
-    required: true,
   },
   createdAt: {
     type: Date,

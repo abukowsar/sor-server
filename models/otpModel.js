@@ -9,6 +9,11 @@ const otpSchema = new mongoose.Schema({
     type: String,
     required: true,
   },
+  // Wrong guesses against this code; the code is discarded after too many
+  attempts: {
+    type: Number,
+    default: 0,
+  },
   createdAt: {
     type: Date,
     default: Date.now,
