@@ -27,10 +27,24 @@ app.use(express.json());
 
 
 // seedUsers() 
-connectDB().then(async (ok) => {
-  if (!ok) return;
-  await syncUserIndexes();
-  await ensureAdmin();
+let lastAttempt = 0;
+const startDB = async () => {
+  lastAttempt = Date.now();
+  const ok = await connectDB();
+  if (ok) {
+    await syncUserIndexes();
+    await ensureAdmin();
+  }
+  return ok;
+};
+startDB();
+
+// Serverless instances outlive a failed first connect: retry (at most every 10s) before handling requests.
+app.use(async (req, res, next) => {
+  if (dbStatus.state === "error" && Date.now() - lastAttempt > 10000) {
+    await startDB();
+  }
+  next();
 });
 
 // Deployment check: database state and which optional services are configured (no secret values)
