@@ -65,6 +65,7 @@ export const getAllBooks = async (req, res) => {
     // Get books based on subscription period and plan
     const books = await Book.find({
       $and: [
+        { hidden: { $ne: true } },
         { plan: { $in: accessiblePlans(user?.subscription?.plan) } },
         {
           createdAt: {
@@ -103,7 +104,7 @@ export const getBookById = async (req, res) => {
     console.log("book Id ", id)
     const book = await Book.findById(id);
 
-    if (!book) {
+    if (!book || (book.hidden && req.user.role !== 'admin')) {
       return res.status(404).json({
         success: false,
         message: "Book not found"
@@ -189,7 +190,7 @@ export const deleteBook = async (req, res) => {
 export const updateBook = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, author, description, thumbnail, plan } = req.body;
+    const { name, author, description, thumbnail, plan, hidden } = req.body;
 
     // Check if book exists
     const book = await Book.findById(id);
@@ -215,6 +216,7 @@ export const updateBook = async (req, res) => {
     if (description) updateData.description = description;
     if (thumbnail) updateData.thumbnail = thumbnail;
     if (plan) updateData.plan = plan;
+    if (typeof hidden === "boolean") updateData.hidden = hidden;
 
     // Update the book
     const updatedBook = await Book.findByIdAndUpdate(
@@ -298,7 +300,7 @@ export const getChapter = async (req, res) => {
     const { bookId } = req.params;
 
     const book = await Book.findById(bookId);
-    if (!book) {
+    if (!book || (book.hidden && req.user?.role !== 'admin')) {
       return res.status(400).json({
         success: false,
         message: "Book not found"
@@ -448,8 +450,8 @@ export const getBooksFree = async (req, res) => {
 
 
   try {
-    const { plan, title, limit = 10, page = 1 } = req.body;
-    let query = {};
+    const { plan, title, limit = 100, page = 1 } = req.body;
+    let query = { hidden: { $ne: true } };
     let skip = (page - 1) * limit;
     if (plan) {
 
@@ -491,7 +493,10 @@ export const getBookFree = async (req, res) => {
     console.log("book Id", bookId)
 
 
-    const book = await Book.findById(bookId).populate({ path: "chapters", select: "title chapterNo" })
+    const book = await Book.findOne({ _id: bookId, hidden: { $ne: true } }).populate({ path: "chapters", select: "title chapterNo" })
+    if (!book) {
+      return res.status(404).json({ success: false, message: "Book not found" })
+    }
     if (book) {
       return res.status(200).json({
         success: true,
